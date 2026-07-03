@@ -1,185 +1,177 @@
 import streamlit as st
-import spacy
 import pandas as pd
-from collections import Counter
+from transformers import pipeline
 from textblob import TextBlob
 import plotly.express as px
+from collections import Counter
 
-# Load model
-nlp = spacy.load("en_core_web_sm")
+# -----------------------------
+# Page Config
+# -----------------------------
 
 st.set_page_config(
-    page_title="NewsLens",
+    page_title="NewsLens NLP Analyzer",
     layout="wide"
 )
 
 st.title("📰 NewsLens - News Analysis using NLP")
+st.write("Analyze news articles using Hugging Face Transformers.")
 
+# -----------------------------
+# Load NER Model
+# -----------------------------
+
+@st.cache_resource
+def load_model():
+    return pipeline(
+        "ner",
+        model="dslim/bert-base-NER",
+        aggregation_strategy="simple"
+    )
+
+ner = load_model()
+
+# -----------------------------
 # User Input
+# -----------------------------
+
 news_text = st.text_area(
     "Paste News Article",
     height=300
 )
 
-if news_text:
+# -----------------------------
+# Analysis
+# -----------------------------
 
-    doc = nlp(news_text)
+if st.button("Analyze News"):
 
-    # --------------------------
-    # NER
-    # --------------------------
+    if news_text.strip() == "":
+        st.warning("Please enter a news article.")
+        st.stop()
 
-    entities = []
+    # -----------------------------
+    # Named Entity Recognition
+    # -----------------------------
 
-    for ent in doc.ents:
-        entities.append({
-            "Entity": ent.text,
-            "Label": ent.label_
+    entities = ner(news_text)
+
+    if len(entities) > 0:
+
+        entity_df = pd.DataFrame({
+            "Entity": [e["word"] for e in entities],
+            "Label": [e["entity_group"] for e in entities],
+            "Confidence": [round(e["score"], 3) for e in entities]
         })
 
-    entity_df = pd.DataFrame(entities)
+        st.subheader("Named Entities")
+        st.dataframe(entity_df, use_container_width=True)
 
-    st.subheader("Named Entities")
+        # Entity Distribution
 
-    st.dataframe(
-        entity_df,
-        use_container_width=True
-    )
+        counts = Counter(entity_df["Label"])
 
-    # --------------------------
-    # Entity Counts
-    # --------------------------
+        chart_df = pd.DataFrame({
+            "Entity Type": list(counts.keys()),
+            "Count": list(counts.values())
+        })
 
-    entity_counts = Counter(
-        entity_df["Label"]
-    )
-
-    count_df = pd.DataFrame({
-        "Entity Type": entity_counts.keys(),
-        "Count": entity_counts.values()
-    })
-
-    st.subheader("Entity Distribution")
-
-    fig = px.bar(
-        count_df,
-        x="Entity Type",
-        y="Count"
-    )
-
-    st.plotly_chart(fig)
-
-    # --------------------------
-    # Sentiment Analysis
-    # --------------------------
-
-    sentiment = TextBlob(
-        news_text
-    ).sentiment.polarity
-
-    st.subheader("Sentiment Analysis")
-
-    if sentiment > 0:
-        st.success(
-            f"Positive News ({sentiment:.2f})"
+        fig = px.bar(
+            chart_df,
+            x="Entity Type",
+            y="Count",
+            title="Entity Distribution"
         )
 
-    elif sentiment < 0:
-        st.error(
-            f"Negative News ({sentiment:.2f})"
+        st.plotly_chart(fig, use_container_width=True)
+
+        # Top Entities
+
+        top = entity_df["Entity"].value_counts().head(10)
+
+        top_df = pd.DataFrame({
+            "Entity": top.index,
+            "Count": top.values
+        })
+
+        pie = px.pie(
+            top_df,
+            values="Count",
+            names="Entity",
+            title="Top Mentioned Entities"
+        )
+
+        st.plotly_chart(pie, use_container_width=True)
+
+        csv = entity_df.to_csv(index=False)
+
+        st.download_button(
+            "Download Results",
+            csv,
+            "news_entities.csv",
+            "text/csv"
         )
 
     else:
-        st.info(
-            f"Neutral News ({sentiment:.2f})"
-        )
+        st.info("No entities detected.")
 
-    # --------------------------
-    # News Category Detection
-    # --------------------------
+    # -----------------------------
+    # Sentiment
+    # -----------------------------
+
+    polarity = TextBlob(news_text).sentiment.polarity
+
+    st.subheader("Sentiment")
+
+    if polarity > 0:
+        st.success(f"Positive ({polarity:.2f})")
+
+    elif polarity < 0:
+        st.error(f"Negative ({polarity:.2f})")
+
+    else:
+        st.info(f"Neutral ({polarity:.2f})")
+
+    # -----------------------------
+    # Category Detection
+    # -----------------------------
 
     categories = {
-        "Politics":[
+        "Politics": [
             "government",
             "minister",
-            "election",
-            "parliament"
+            "parliament",
+            "election"
         ],
-
-        "Sports":[
-            "match",
+        "Sports": [
             "cricket",
             "football",
+            "match",
             "tournament"
         ],
-
-        "Technology":[
-            "AI",
+        "Technology": [
+            "ai",
             "technology",
             "software",
             "startup"
         ],
-
-        "Business":[
+        "Business": [
             "stock",
             "market",
-            "revenue",
-            "investment"
+            "investment",
+            "revenue"
         ]
     }
 
     predicted = "General"
 
-    for category, words in categories.items():
+    text = news_text.lower()
 
-        if any(
-            word.lower() in news_text.lower()
-            for word in words
-        ):
+    for category, keywords in categories.items():
+
+        if any(word in text for word in keywords):
             predicted = category
             break
 
     st.subheader("Predicted Category")
-
     st.success(predicted)
-
-    # --------------------------
-    # Top Mentioned Entities
-    # --------------------------
-
-    if len(entity_df) > 0:
-
-        top_entities = (
-            entity_df["Entity"]
-            .value_counts()
-            .head(10)
-        )
-
-        top_df = pd.DataFrame({
-            "Entity": top_entities.index,
-            "Count": top_entities.values
-        })
-
-        st.subheader(
-            "Top Mentioned Entities"
-        )
-
-        fig2 = px.pie(
-            top_df,
-            values="Count",
-            names="Entity"
-        )
-
-        st.plotly_chart(fig2)
-
-        # CSV Download
-        csv = entity_df.to_csv(
-            index=False
-        )
-
-        st.download_button(
-            "Download NER Results",
-            csv,
-            file_name="news_entities.csv",
-            mime="text/csv"
-        )
